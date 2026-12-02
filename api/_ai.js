@@ -1,9 +1,11 @@
 // Cadeia de modelos de IA com reservas (fallbacks).
-// Ordem padrão: Groq Llama 3.3 70B → Groq GPT-OSS 120B → Gemini Flash → Gemini Flash-Lite → Groq Llama 3.1 8B.
+// Ordem padrão: Claude Sonnet (só se houver ANTHROPIC_API_KEY) → Groq Llama 3.3 70B → Groq GPT-OSS 120B
+//               → Gemini Flash → Gemini Flash-Lite → Groq Llama 3.1 8B.
 // Para mudar, crie no Vercel a variável AI_CHAIN, ex.: "groq:llama-3.3-70b-versatile,gemini:gemini-3.5-flash"
 // Provedores sem chave configurada são pulados.
 
 const DEFAULT_CHAIN = [
+  'claude:' + (process.env.CLAUDE_MODEL || 'claude-sonnet-5-5'),
   'groq:llama-3.3-70b-versatile',
   'groq:openai/gpt-oss-120b',
   'gemini:' + (process.env.GEMINI_MODEL || 'gemini-3.5-flash'),
@@ -14,12 +16,22 @@ const DEFAULT_CHAIN = [
 export function chain() {
   return [...new Set((process.env.AI_CHAIN || DEFAULT_CHAIN).split(',').map(s => s.trim()).filter(Boolean))]
     .map(s => { const i = s.indexOf(':'); return { provider: s.slice(0, i), model: s.slice(i + 1), id: s }; })
-    .filter(x => (x.provider === 'groq' && process.env.GROQ_API_KEY) || (x.provider === 'gemini' && process.env.GEMINI_API_KEY));
+    .filter(x => (x.provider === 'groq' && process.env.GROQ_API_KEY) || (x.provider === 'gemini' && process.env.GEMINI_API_KEY) || (x.provider === 'claude' && process.env.ANTHROPIC_API_KEY));
 }
 
 const msg = t => { try { return JSON.parse(t).error.message; } catch { return String(t).slice(0, 160); } };
 
-async function callOne({ provider, model }, prompt, signal) {
+async function callOne({ provider, model }, prompt, signal, opts = {}) {
+  if (provider === 'claude') {
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST', signal,
+      headers: { 'Content-Type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model, max_tokens: 4000, messages: [{ role: 'user', content: prompt }] })
+    });
+    if (!r.ok) return { status: r.status === 529 ? 503 : r.status, detail: msg(await r.text()) };
+    const j = await r.json();
+    return { text: (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('') };
+  }
   if (provider === 'groq') {
     const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST', signal,
@@ -27,7 +39,8 @@ async function callOne({ provider, model }, prompt, signal) {
       body: JSON.stringify({
         model, temperature: 0.4,
         max_completion_tokens: model.includes('gpt-oss') ? 16000 : 8000,
-        messages: [{ role: 'user', content: prompt }]
+        messages: [{ role: 'user', content: prompt }],
+        ...(opts.json ? { response_format: { type: 'json_object' } } : {})
       })
     });
     if (!r.ok) return { status: r.status, detail: msg(await r.text()) };
@@ -37,7 +50,7 @@ async function callOne({ provider, model }, prompt, signal) {
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
     method: 'POST', signal,
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
-    body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.5, maxOutputTokens: 16000 } })
+    body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.5, maxOutputTokens: 16000, ...(opts.json ? { responseMimeType: 'application/json' } : {}) } })
   });
   if (!r.ok) return { status: r.status, detail: msg(await r.text()) };
   const j = await r.json();
@@ -45,7 +58,7 @@ async function callOne({ provider, model }, prompt, signal) {
 }
 
 // Tenta cada modelo em ordem até um responder algo que passe em `accept`.
-export async function runChain(prompt, accept = t => !!t, budgetMs = 50000) {
+export async function runChain(prompt, accept = t => !!t, budgetMs = 50000, opts = {}) {
   const started = Date.now();
   const tried = [];
   let status = 502, onlyLimits = true;
@@ -55,7 +68,7 @@ export async function runChain(prompt, accept = t => !!t, budgetMs = 50000) {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), Math.min(left, 30000));
     try {
-      const r = await callOne(m, prompt, ac.signal);
+      const r = await callOne(m, prompt, ac.signal, opts);
       if (r.text && accept(r.text)) return { text: r.text, model: m.id };
       const why = r.status ? `${r.status} ${r.detail}` : 'resposta sem desenho';
       console.error('IA falhou', m.id, why);

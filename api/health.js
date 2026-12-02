@@ -9,6 +9,7 @@ export default async function handler(req, res) {
   const fb = firebaseConfig();
   const out = {
     firebase_config: fb.apiKey && fb.projectId ? 'ok (' + fb.projectId + ')' : 'FALTANDO',
+    anthropic_api_key: process.env.ANTHROPIC_API_KEY ? 'ok' : 'não configurada (opcional)',
     groq_api_key: process.env.GROQ_API_KEY ? 'ok' : 'FALTANDO',
     gemini_api_key: process.env.GEMINI_API_KEY ? 'ok' : 'não configurada (opcional)',
     ordem_dos_modelos: chain().map(c => c.id),

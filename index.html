@@ -537,6 +537,68 @@ function chart(s,it,tab){
   s.setAttribute('viewBox',`0 0 ${W} ${H}`);s.innerHTML=o;
 }
 
+/* ---------- boneco a partir da pose ---------- */
+const BODY2='#8a9693';
+function renderPose(j){
+  const P=j.pose||{},num=v=>Math.max(-20,Math.min(220,+v||0));
+  const pt=k=>Array.isArray(P[k])&&P[k].length===2&&P[k].every(n=>isFinite(+n))?[num(P[k][0]),num(P[k][1])]:null;
+  const add=(a,b)=>[a[0]+b[0],a[1]+b[1]],sub=(a,b)=>[a[0]-b[0],a[1]-b[1]],mul=(a,k)=>[a[0]*k,a[1]*k];
+  const len=a=>Math.hypot(a[0],a[1])||1,unit=a=>mul(a,1/len(a)),dot=(a,b)=>a[0]*b[0]+a[1]*b[1],lerp=(a,b,t)=>add(a,mul(sub(b,a),t));
+  const f=n=>Math.round(n*10)/10,xy=p=>f(p[0])+' '+f(p[1]);
+  const head=pt('cabeca'),sh=pt('ombro'),el=pt('cotovelo'),ha=pt('mao'),hip=pt('quadril'),kn=pt('joelho'),an=pt('tornozelo');
+  if(!head||!sh||!el||!ha||!hip||!kn||!an)return '';
+  const spine=unit(sub(hip,sh));
+  const dirs={direita:[1,0],esquerda:[-1,0],cima:[0,-1],baixo:[0,1]};
+  let n=dirs[j.peito_para]||[1,0];
+  n=sub(n,mul(spine,dot(n,spine)));
+  n=len(n)<.3?[-spine[1],spine[0]]:unit(n);
+  const toeDir=dirs[j.peito_para]&&Math.abs(n[0])>.3?Math.sign(n[0]):1;
+  const ft=pt('pe')||add(an,[13*toeDir,2]);
+  /* lado anterior de um segmento */
+  const front=(a,b)=>{const d=unit(sub(b,a));let p=[-d[1],d[0]];const s=dot(p,n);if(Math.abs(s)<.25)return p[1]<0?p:mul(p,-1);return s>0?p:mul(p,-1)};
+  const seg=(a,b,w,c)=>`<path d="M${xy(a)} L${xy(b)}" stroke="${c}" stroke-width="${w}" stroke-linecap="round" fill="none"/>`;
+  const limb=(pts,ws,c)=>pts.slice(1).map((p,i)=>seg(pts[i],p,ws[i],c)).join('');
+  const prim=new Set((j.musculos&&j.musculos.primarios)||[]),sec=new Set((j.musculos&&j.musculos.secundarios)||[]);
+  const col=k=>prim.has(k)?PRI:sec.has(k)?SEC:null;
+  const ang=Math.atan2(spine[1],spine[0])*180/Math.PI;
+  const tEll=(k,t,off,rx,ry)=>{const c=col(k);if(!c)return '';const p=add(lerp(sh,hip,t),mul(n,off));return `<ellipse cx="${f(p[0])}" cy="${f(p[1])}" rx="${rx}" ry="${ry}" transform="rotate(${f(ang)} ${xy(p)})" fill="${c}"/>`};
+  const lMus=(k,a,b,t0,t1,side,off,w)=>{const c=col(k);if(!c)return '';const o=mul(front(a,b),side*off);return seg(add(lerp(a,b,t0),o),add(lerp(a,b,t1),o),w,c)};
+  const dot2=(k,p,r)=>{const c=col(k);return c?`<circle cx="${f(p[0])}" cy="${f(p[1])}" r="${r}" fill="${c}"/>`:''};
+  /* equipamentos */
+  const eq=(j.equipamentos||[]).filter(e=>e&&Array.isArray(e.pontos)).map(e=>({t:String(e.tipo||''),p:e.pontos.filter(q=>Array.isArray(q)&&q.length===2&&q.every(v=>isFinite(+v))).map(q=>[num(q[0]),num(q[1])])})).filter(e=>e.p.length);
+  const BACK=['banco','assento','encosto','apoio','maquina','cabo','estrutura'];
+  const drawEq=e=>{const p=e.p;
+    if(e.t==='anilha')return `<circle cx="${f(p[0][0])}" cy="${f(p[0][1])}" r="14" fill="${EQ}"/><circle cx="${f(p[0][0])}" cy="${f(p[0][1])}" r="4" fill="${FLOOR}"/>`;
+    if(e.t==='halter'){const [x,y]=p[0];return `<rect x="${f(x-9)}" y="${f(y-2)}" width="18" height="4" rx="2" fill="${EQ}"/><rect x="${f(x-13)}" y="${f(y-6)}" width="6" height="12" rx="2" fill="${EQ}"/><rect x="${f(x+7)}" y="${f(y-6)}" width="6" height="12" rx="2" fill="${EQ}"/>`}
+    if(e.t==='kettlebell'){const [x,y]=p[0];return `<circle cx="${f(x)}" cy="${f(y+9)}" r="9" fill="${EQ}"/><path d="M${f(x-5)} ${f(y+3)} Q${f(x)} ${f(y-7)} ${f(x+5)} ${f(y+3)}" stroke="${EQ}" stroke-width="3" fill="none"/>`}
+    if(e.t==='cabo'&&p.length>1)return seg(p[0],p[p.length-1],1.6,EQ)+`<circle cx="${f(p[0][0])}" cy="${f(p[0][1])}" r="4.5" fill="none" stroke="${EQ}" stroke-width="2"/>`;
+    if((e.t==='banco'||e.t==='assento')&&p.length>1){const a=p[0],b=p[p.length-1];const legs=[lerp(a,b,.15),lerp(a,b,.85)].map(q=>seg([q[0],q[1]+4],[q[0],186],4,EQ)).join('');return legs+seg(a,b,8,EQ)}
+    if((e.t==='apoio'||e.t==='encosto')&&p.length>1)return seg(p[0],p[p.length-1],8,EQ);
+    if((e.t==='barra'||e.t==='barra_fixa')&&p.length>1)return seg(p[0],p[p.length-1],e.t==='barra'?4:5,EQ);
+    if(p.length>1)return `<polyline points="${p.map(xy).join(' ')}" stroke="${EQ}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`;
+    return '';};
+  /* tronco */
+  const torso=[add(sh,mul(n,-13)),add(lerp(sh,hip,.6),mul(n,-11)),add(hip,mul(n,-13)),add(hip,mul(n,11)),add(lerp(sh,hip,.62),mul(n,10)),add(lerp(sh,hip,.25),mul(n,15)),add(sh,mul(n,12))];
+  const neckEnd=add(head,mul(unit(sub(sh,head)),8));
+  let o=`<line x1="10" y1="186" x2="190" y2="186" stroke="${FLOOR}" stroke-width="3" stroke-linecap="round"/>`;
+  o+=eq.filter(e=>BACK.includes(e.t)).map(drawEq).join('');
+  const e2=pt('cotovelo2'),h2=pt('mao2'),k2=pt('joelho2'),a2=pt('tornozelo2'),f2=pt('pe2');
+  if(k2&&a2)o+=limb([hip,k2,a2,f2||add(a2,[13*toeDir,2])],[16,12,8],BODY2);
+  if(e2&&h2)o+=limb([sh,e2,h2],[11,9],BODY2);
+  o+=seg(sh,neckEnd,10,BODY);
+  o+=`<path d="M${torso.map(xy).join(' L')} Z" fill="${BODY}" stroke="${BODY}" stroke-width="6" stroke-linejoin="round"/>`;
+  o+=tEll('trapezio',.06,-7,8,5)+tEll('dorsal',.38,-8,15,6)+tEll('lombar',.8,-7,8,4.5)+tEll('peitoral',.24,8,10,6.5)+tEll('abdomen',.66,6,11,5)+tEll('obliquos',.7,1,8,4.5);
+  o+=dot2('gluteos',add(hip,mul(n,-8)),10);
+  o+=limb([hip,kn,an,ft],[17,12,8],BODY);
+  o+=lMus('quadriceps',hip,kn,.15,.85,1,3,10)+lMus('posterior_coxa',hip,kn,.2,.85,-1,3,9)+lMus('adutores',hip,kn,.2,.7,0,0,6)+lMus('panturrilha',kn,an,.12,.55,-1,2.5,8);
+  o+=limb([sh,el,ha],[11,9],BODY)+`<circle cx="${f(ha[0])}" cy="${f(ha[1])}" r="5" fill="${BODY}"/>`;
+  o+=dot2('deltoide',sh,8)+dot2('deltoide_anterior',add(sh,mul(n,3)),7.5)+dot2('deltoide_posterior',add(sh,mul(n,-3)),7.5);
+  o+=lMus('biceps',sh,el,.25,.85,1,2.2,6.5)+lMus('triceps',sh,el,.2,.85,-1,2.2,6.5)+lMus('antebraco',el,ha,.12,.7,0,0,6);
+  o+=`<circle cx="${f(head[0])}" cy="${f(head[1])}" r="11" fill="${BODY}"/>`;
+  o+=eq.filter(e=>!BACK.includes(e.t)).map(drawEq).join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">${o}</svg>`;
+}
+
 /* ---------- AI drawing (via /api/draw → Gemini) ---------- */
 async function drawArt(id){
   const it=S.items.find(x=>x.id===id);if(!it||drawingNow.has(id))return;
@@ -548,14 +610,14 @@ async function drawArt(id){
     const r=await fetch('/api/draw',{method:'POST',signal:ac.signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({name:it.name})});
     const j=await r.json().catch(()=>({}));
     if(!r.ok)throw {status:r.status,detail:j.detail||(r.status===404?'a função /api/draw não existe no site (pasta api faltando?)':'erro '+r.status)};
-    const txt=String(j.text||'');
-    const svg=cleanSvg(txt);
-    const mm=(txt.match(/MUSCULO:\s*([^\n<]+)/i)||[])[1];
+    const svg=j.pose?cleanSvg(renderPose(j.pose)):cleanSvg(String(j.text||''));
+    const mm=j.pose?j.pose.musculo:(String(j.text||'').match(/MUSCULO:\s*([^\n<]+)/i)||[])[1];
     const mus=MUS.find(m=>norm(m)===norm(mm))||it.muscle||'Outros';
     const cur=S.items.find(x=>x.id===id);
     drawingNow.delete(id);
     if(!cur)return;
     if(svg)cur.svg=svg;
+    if(j.pose)cur.pose=j.pose;
     cur.muscle=cur.muscleLocked?cur.muscle:mus;
     persist(cur);
     if(!svg)toast('O desenho não saiu direito — toque na estrelinha do card para tentar de novo.');
