@@ -4,15 +4,22 @@ App para acompanhar sua evolução de cargas na academia, com login, dados na nu
 
 - **Site:** Vercel (grátis)
 - **Login e banco de dados:** Firebase, do Google (plano gratuito Spark, sem cartão)
-- **IA dos desenhos:** Google Gemini (plano gratuito)
+- **IA dos desenhos:** Groq (Llama) com Gemini de reserva, ambos no plano gratuito
 
 É mais fácil fazer no computador. Leva uns 15 minutos.
 
 ---
 
-## 1. Chave do Gemini (IA)
+## 1. Chaves da IA
 
-1. Entre em **aistudio.google.com** com sua conta Google.
+O app usa o **Groq (Llama)** como IA principal e o **Gemini** como reserva. As duas são gratuitas e não pedem cartão.
+
+**Groq (principal):**
+1. Entre em **console.groq.com** (pode entrar com o Google).
+2. Abra **API Keys → Create API Key**, dê um nome e copie a chave (começa com `gsk_`). Guarde para o passo 4.
+
+**Gemini (reserva, opcional mas recomendado):**
+1. Entre em **aistudio.google.com**.
 2. Clique em **Get API key → Create API key** e copie a chave. Guarde para o passo 4.
 
 ## 2. Firebase (login e banco)
@@ -50,11 +57,12 @@ Entre em **console.firebase.google.com** com a mesma conta Google.
 1. Entre em **vercel.com** com a sua conta do GitHub.
 2. Clique em **Add New → Project** e importe o repositório `minha-evolucao`.
 3. Em **Framework Preset**, deixe **Other**.
-4. Em **Environment Variables**, adicione duas variáveis:
+4. Em **Environment Variables**, adicione estas variáveis:
 
 | Nome | Valor |
 |---|---|
-| `GEMINI_API_KEY` | a chave do passo 1 |
+| `GROQ_API_KEY` | a chave do Groq do passo 1 |
+| `GEMINI_API_KEY` | a chave do Gemini do passo 1 (reserva) |
 | `FIREBASE_CONFIG` | o bloco inteiro do passo 2d, colado do jeito que veio |
 
 5. Clique em **Deploy**. No fim, o Vercel mostra o endereço do site (ex.: `minha-evolucao.vercel.app`).
@@ -82,8 +90,9 @@ Pronto: o site abre na tela de **Entrar / Criar conta**. 🎉
 - **Aparece "Modo local" em vez da tela de login:** confira se a variável `FIREBASE_CONFIG` existe no Vercel (**Settings → Environment Variables**). Depois, em **Deployments**, toque nos **⋯** do deploy mais recente → **Redeploy**.
 - **"Login por email ainda não foi ativado":** refaça o passo 2b.
 - **"Não consegui salvar na nuvem":** confira se as regras do passo 2c (item 4) foram publicadas.
-- **O desenho não sai:** confira a `GEMINI_API_KEY`. O Google troca os nomes dos modelos de tempos em tempos: em **aistudio.google.com**, veja qual modelo **Flash** está no plano gratuito, adicione a variável `GEMINI_MODEL` com esse nome (padrão: `gemini-3.5-flash`) e faça **Redeploy**.
-- **"Limite gratuito da IA atingido":** é o limite diário do plano gratuito do Gemini. No dia seguinte ele volta.
+- **O desenho não sai:** abra `seu-site.vercel.app/api/health`. A página testa cada modelo e mostra qual está com erro.
+- **Ordem dos modelos:** o padrão é Groq Llama 3.3 70B → Groq GPT-OSS 120B → Gemini Flash → Gemini Flash-Lite → Groq Llama 3.1 8B. Se um falhar ou estiver sobrecarregado, o app passa para o próximo sozinho. Para mudar a ordem, crie a variável `AI_CHAIN`, por exemplo `groq:llama-3.3-70b-versatile,gemini:gemini-3.5-flash`, e faça **Redeploy**.
+- **"Limite gratuito da IA atingido":** todos os modelos bateram o limite gratuito. Em geral volta em alguns minutos (Groq) ou no dia seguinte (Gemini).
 
 ### Limites gratuitos
 
@@ -96,7 +105,9 @@ Toda vez que um arquivo mudar no GitHub, o Vercel publica a nova versão sozinho
 ### Arquivos
 
 - `index.html`: o app inteiro
-- `api/draw.js`: pede o desenho ao Gemini (só para quem está logado)
+- `api/draw.js`: pede o desenho à IA (só para quem está logado)
+- `api/_ai.js`: ordem dos modelos e troca automática quando um falha
+- `api/health.js`: diagnóstico em `/api/health`
 - `api/config.js` e `api/_firebase.js`: entregam ao navegador a configuração pública do Firebase
 - `firestore.rules`: regras do banco, para cada pessoa ver só os próprios dados
 - `manifest.webmanifest` e ícones: deixam o site instalável como app

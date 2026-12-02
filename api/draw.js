@@ -1,6 +1,7 @@
 // POST /api/draw  { name }  →  { text }
-// Desenha o exercício com o Google Gemini (plano gratuito). Só funciona para usuários logados.
+// Desenha o exercício com IA (Groq/Llama primeiro, depois Gemini como reserva). Só para usuários logados.
 import { firebaseConfig } from './_firebase.js';
+import { runChain } from './_ai.js';
 
 export const config = { maxDuration: 60 };
 
@@ -24,10 +25,9 @@ MUSCULO: <exatamente um destes: ${MUS.join(', ')}>
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'method' });
 
-  const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
-  const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
   const fb = firebaseConfig();
-  if (!fb.apiKey || !GEMINI_API_KEY) return res.status(500).json({ error: 'config' });
+  if (!fb.apiKey) return res.status(500).json({ error: 'config', detail: 'FIREBASE_CONFIG não encontrada no Vercel' });
+  if (!process.env.GROQ_API_KEY && !process.env.GEMINI_API_KEY) return res.status(500).json({ error: 'config', detail: 'nenhuma chave de IA (GROQ_API_KEY ou GEMINI_API_KEY) no Vercel' });
 
   // 1) Só usuários logados podem gastar a cota da IA (confere o token no Firebase)
   const auth = req.headers.authorization || '';
@@ -36,7 +36,7 @@ export default async function handler(req, res) {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: auth.slice(7) })
   });
   const whoJ = who.ok ? await who.json().catch(() => ({})) : {};
-  if (!whoJ.users || !whoJ.users.length) return res.status(401).json({ error: 'auth' });
+  if (!whoJ.users || !whoJ.users.length) return res.status(401).json({ error: 'auth', detail: 'login não confirmado pelo Firebase' });
 
   // 2) Nome do exercício
   let body = req.body;
@@ -44,23 +44,8 @@ export default async function handler(req, res) {
   const name = String(body?.name || '').replace(/["\n\r]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
   if (!name) return res.status(400).json({ error: 'name' });
 
-  // 3) Gemini
-  try {
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: prompt(name) }] }],
-        generationConfig: { temperature: 0.5, maxOutputTokens: 16000 }
-      })
-    });
-    if (r.status === 429) return res.status(429).json({ error: 'limit' });
-    if (!r.ok) { console.error('Gemini', r.status, await r.text()); return res.status(502).json({ error: 'ai' }); }
-    const j = await r.json();
-    const text = (j.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
-    return res.status(200).json({ text });
-  } catch (e) {
-    console.error(e);
-    return res.status(502).json({ error: 'ai' });
-  }
+  // 3) IA com reservas: aceita a primeira resposta que traga um <svg> completo
+  const out = await runChain(prompt(name), t => /<svg[\s\S]*<\/svg>/i.test(t), 50000);
+  if (out.text) return res.status(200).json({ text: out.text, model: out.model });
+  return res.status(out.status).json({ error: out.status === 429 ? 'limit' : 'ai', detail: out.detail });
 }

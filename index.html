@@ -547,7 +547,7 @@ async function drawArt(id){
     const token=await S.auth.currentUser.getIdToken();
     const r=await fetch('/api/draw',{method:'POST',signal:ac.signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({name:it.name})});
     const j=await r.json().catch(()=>({}));
-    if(!r.ok)throw {status:r.status};
+    if(!r.ok)throw {status:r.status,detail:j.detail||(r.status===404?'a função /api/draw não existe no site (pasta api faltando?)':'erro '+r.status)};
     const txt=String(j.text||'');
     const svg=cleanSvg(txt);
     const mm=(txt.match(/MUSCULO:\s*([^\n<]+)/i)||[])[1];
@@ -562,7 +562,7 @@ async function drawArt(id){
   }catch(e){
     drawingNow.delete(id);
     const cur=S.items.find(x=>x.id===id);if(cur&&!cur.muscle){cur.muscle='Outros';persist(cur)}else render();
-    toast(e&&e.status===429?'Limite gratuito da IA atingido — tente mais tarde.':e&&e.status===401?'Sua sessão expirou. Entre de novo.':'Não consegui desenhar agora. Toque na estrelinha do card para tentar de novo.');
+    toast(e&&e.status===429?'Limite gratuito da IA atingido — tente mais tarde.':e&&e.status===503?'As IAs estão sobrecarregadas agora. Toque na estrelinha do card daqui a alguns minutos.':'Não consegui desenhar: '+(e&&e.detail||(e&&e.name==='AbortError'?'demorou demais':'sem resposta do servidor')),null,null,9000);
   }finally{clearTimeout(tm)}
 }
 
@@ -690,10 +690,10 @@ function delEx(id){
 
 /* ---------- toast & confetti ---------- */
 let tt;
-function toast(msg,act,fn){
+function toast(msg,act,fn,ms){
   $('#tmsg').textContent=msg;const b=$('#tact');
   if(act){b.hidden=false;b.textContent=act;b.onclick=()=>{fn();$('#toast').classList.remove('on')}}else b.hidden=true;
-  $('#toast').classList.add('on');clearTimeout(tt);tt=setTimeout(()=>$('#toast').classList.remove('on'),act?5000:2600);
+  $('#toast').classList.add('on');clearTimeout(tt);tt=setTimeout(()=>$('#toast').classList.remove('on'),ms||(act?5000:2600));
 }
 function confetti(){
   if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
