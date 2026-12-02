@@ -1,14 +1,16 @@
 // Cadeia de modelos de IA com reservas (fallbacks).
-// Ordem padrão: Claude Sonnet (só se houver ANTHROPIC_API_KEY) → Groq Llama 3.3 70B → Groq GPT-OSS 120B
-//               → Gemini Flash → Gemini Flash-Lite → Groq Llama 3.1 8B.
+// Ordem padrão: Claude Sonnet (só se houver ANTHROPIC_API_KEY) → Groq GPT-OSS 120B → Groq Llama 3.3 70B
+//               → Gemini Flash → Groq GPT-OSS 20B → Gemini Flash-Lite → Groq Llama 3.1 8B.
+// Modelos do Groq que a sua conta não pode usar são pulados automaticamente.
 // Para mudar, crie no Vercel a variável AI_CHAIN, ex.: "groq:llama-3.3-70b-versatile,gemini:gemini-3.5-flash"
 // Provedores sem chave configurada são pulados.
 
 const DEFAULT_CHAIN = [
   'claude:' + (process.env.CLAUDE_MODEL || 'claude-sonnet-5-5'),
-  'groq:llama-3.3-70b-versatile',
   'groq:openai/gpt-oss-120b',
+  'groq:llama-3.3-70b-versatile',
   'gemini:' + (process.env.GEMINI_MODEL || 'gemini-3.5-flash'),
+  'groq:openai/gpt-oss-20b',
   'gemini:gemini-3.1-flash-lite',
   'groq:llama-3.1-8b-instant'
 ].join(',');
@@ -17,6 +19,20 @@ export function chain() {
   return [...new Set((process.env.AI_CHAIN || DEFAULT_CHAIN).split(',').map(s => s.trim()).filter(Boolean))]
     .map(s => { const i = s.indexOf(':'); return { provider: s.slice(0, i), model: s.slice(i + 1), id: s }; })
     .filter(x => (x.provider === 'groq' && process.env.GROQ_API_KEY) || (x.provider === 'gemini' && process.env.GEMINI_API_KEY) || (x.provider === 'claude' && process.env.ANTHROPIC_API_KEY));
+}
+
+// Lista de modelos que a conta do Groq pode usar (guardada por 10 min).
+let groqCache = { at: 0, ids: null };
+export async function groqModels() {
+  if (!process.env.GROQ_API_KEY) return null;
+  if (groqCache.ids && Date.now() - groqCache.at < 600000) return groqCache.ids;
+  try {
+    const r = await fetch('https://api.groq.com/openai/v1/models', { headers: { Authorization: 'Bearer ' + process.env.GROQ_API_KEY } });
+    if (!r.ok) return null;
+    const j = await r.json();
+    groqCache = { at: Date.now(), ids: (j.data || []).filter(m => m.active !== false).map(m => m.id) };
+    return groqCache.ids;
+  } catch { return null; }
 }
 
 const msg = t => { try { return JSON.parse(t).error.message; } catch { return String(t).slice(0, 160); } };
@@ -62,7 +78,9 @@ export async function runChain(prompt, accept = t => !!t, budgetMs = 50000, opts
   const started = Date.now();
   const tried = [];
   let status = 502, onlyLimits = true;
+  const groqIds = await groqModels();
   for (const m of chain()) {
+    if (m.provider === 'groq' && groqIds && !groqIds.includes(m.model)) { tried.push(`${m.id}: indisponível na sua conta do Groq`); continue; }
     const left = budgetMs - (Date.now() - started);
     if (left < 4000) break;
     const ac = new AbortController();

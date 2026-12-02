@@ -610,14 +610,15 @@ async function drawArt(id){
     const r=await fetch('/api/draw',{method:'POST',signal:ac.signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({name:it.name})});
     const j=await r.json().catch(()=>({}));
     if(!r.ok)throw {status:r.status,detail:j.detail||(r.status===404?'a função /api/draw não existe no site (pasta api faltando?)':'erro '+r.status)};
-    const svg=j.pose?cleanSvg(renderPose(j.pose)):cleanSvg(String(j.text||''));
+    let svg='';try{svg=j.pose?cleanSvg(renderPose(j.pose)):cleanSvg(String(j.text||''))}catch(err){console.error(err)}
+    if(!svg)console.error('Desenho vazio. Resposta:',j);
     const mm=j.pose?j.pose.musculo:(String(j.text||'').match(/MUSCULO:\s*([^\n<]+)/i)||[])[1];
     const mus=MUS.find(m=>norm(m)===norm(mm))||it.muscle||'Outros';
     const cur=S.items.find(x=>x.id===id);
     drawingNow.delete(id);
     if(!cur)return;
     if(svg)cur.svg=svg;
-    if(j.pose)cur.pose=j.pose;
+    if(j.pose)cur.poseJson=JSON.stringify(j.pose);
     cur.muscle=cur.muscleLocked?cur.muscle:mus;
     persist(cur);
     if(!svg)toast('O desenho não saiu direito — toque na estrelinha do card para tentar de novo.');
