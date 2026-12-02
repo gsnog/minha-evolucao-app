@@ -1,0 +1,6 @@
+{
+  "name": "minha-evolucao",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=18" }
+}
