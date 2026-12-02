@@ -176,6 +176,10 @@ header{display:flex;gap:10px;align-items:flex-start}header>div{flex:1}
 .seg{display:flex;gap:4px;background:var(--soft);padding:4px;border-radius:14px;margin-top:20px}
 .seg button{flex:1;height:40px;border-radius:10px;font-weight:800;color:var(--mut)}
 .seg button.on{background:var(--card);color:var(--ink);box-shadow:0 2px 6px -3px rgba(0,0,0,.25)}
+.gbtn{width:100%;height:52px;margin-top:22px;border-radius:14px;background:var(--card);border:1.5px solid var(--line);font-weight:800;font-size:16px;display:flex;align-items:center;justify-content:center;gap:10px;box-shadow:var(--shadow);transition:transform .15s}
+.gbtn:active{transform:scale(.97)}
+.or{display:flex;align-items:center;gap:10px;color:var(--mut);font-weight:700;font-size:13px;margin-top:6px}.or::before,.or::after{content:'';flex:1;height:1.5px;background:var(--line)}
+.or+.seg{margin-top:12px}
 .amsg{min-height:20px;margin-top:10px;font-weight:700;font-size:14px;color:var(--coral)}
 .amsg.ok{color:var(--deep)}
 .link{display:block;margin:14px auto 0;color:var(--blueink);font-weight:800;font-size:14px;height:40px}
@@ -286,6 +290,7 @@ async function boot(){
   firebase.initializeApp(fc);
   S.auth=firebase.auth();S.auth.languageCode='pt';S.db=firebase.firestore();
   S.auth.onAuthStateChanged(u=>{if(u)enter(u);else showAuth()});
+  S.auth.getRedirectResult().catch(e=>{const m=$('#gMsg');if(m)m.textContent=authErr(e)});
 }
 function enter(user){
   if(S.user&&S.user.uid===user.uid&&S.mode==='cloud')return;
@@ -304,13 +309,18 @@ const authErr=e=>{const c=String(e&&(e.code||e.message)||'');
   if(/invalid-email|missing-email/.test(c))return 'Esse email não parece válido.';
   if(/too-many-requests/.test(c))return 'Muitas tentativas. Espere alguns minutos.';
   if(/network/.test(c))return 'Sem internet. Tente de novo.';
-  if(/operation-not-allowed/.test(c))return 'Login por email ainda não foi ativado no Firebase.';
+  if(/operation-not-allowed/.test(c))return 'Esse tipo de login não está ativado no Firebase.';
+  if(/unauthorized-domain/.test(c))return 'Este endereço não está autorizado no Firebase (Authentication → Configurações → Domínios autorizados).';
+  if(/account-exists-with-different-credential/.test(c))return 'Esse email já entra de outro jeito — tente com email e senha.';
   return 'Algo deu errado. Tente de novo.'};
 function showAuth(){
   S.user=null;S.mode='cloud-out';S.items=[];S.loaded=false;
   const a=$('#auth');a.classList.add('on');document.body.classList.add('lock');
   a.querySelector('.abox').innerHTML=`<div class="plate aplate" style="--m:#d5ecdf">${FALLBACK}</div>
     <h1>Minha evolução</h1><p class="hint" style="font-size:15px">Acompanhe suas cargas na academia, com desenho de cada exercício feito por IA.</p>
+    <button class="gbtn" id="gGo"><svg width="20" height="20" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>Continuar com Google</button>
+    <div class="amsg" id="gMsg" role="status"></div>
+    <div class="or"><span>ou com email</span></div>
     <div class="seg"><button class="${authMode==='in'?'on':''}" data-amode="in">Entrar</button><button class="${authMode==='up'?'on':''}" data-amode="up">Criar conta</button></div>
     <label class="f">Email<input class="txt" id="aEmail" type="email" autocomplete="email" inputmode="email" placeholder="voce@email.com"></label>
     <label class="f">Senha<input class="txt" id="aPass" type="password" autocomplete="${authMode==='in'?'current-password':'new-password'}" placeholder="mínimo 6 caracteres"></label>
@@ -328,6 +338,16 @@ async function authGo(){
     if(authMode==='in')await S.auth.signInWithEmailAndPassword(email,password);
     else await S.auth.createUserWithEmailAndPassword(email,password);
   }catch(e){msg.textContent=authErr(e);b.disabled=false;b.textContent=authMode==='in'?'Entrar':'Criar conta'}
+}
+async function googleGo(){
+  const msg=$('#gMsg');msg.className='amsg';msg.textContent='';
+  const p=new firebase.auth.GoogleAuthProvider();p.setCustomParameters({prompt:'select_account'});
+  try{await S.auth.signInWithPopup(p)}
+  catch(e){
+    const c=String(e&&e.code||'');
+    if(/popup-blocked|operation-not-supported|web-storage-unsupported/.test(c)){try{await S.auth.signInWithRedirect(p)}catch(e2){msg.textContent=authErr(e2)}}
+    else if(!/popup-closed|cancelled-popup/.test(c))msg.textContent=authErr(e);
+  }
 }
 async function forgot(){
   const email=$('#aEmail').value.trim(),msg=$('#aMsg');msg.className='amsg';
@@ -719,7 +739,8 @@ $('#acct').onclick=openAccount;
 document.addEventListener('click',async e=>{
   const t=e.target.closest('button');if(!t)return;
   if(t.dataset.amode){authMode=t.dataset.amode;showAuth();return}
-  if(t.id==='aGo')authGo();else if(t.id==='aForgot')forgot();
+  if(t.id==='gGo')googleGo();
+  else if(t.id==='aGo')authGo();else if(t.id==='aForgot')forgot();
   else if(t.id==='impGo')doImport();else if(t.id==='expGo')doExport();
   else if(t.id==='outGo'){closeSheet();await S.auth.signOut();render()}
 });
